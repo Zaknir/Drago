@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<title>Il Drago - Prototipo V2</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<style>
+  :root {
+    --bg: #050505;
+    --panel: #111111;
+    --text: #ffffff;
+    --muted: #d9d9d9;
+    --accent: #ffff00;
+    --danger: #ff3333;
+    --elf: #66ff99;
+    --human: #66ccff;
+    --wall: #555555;
+    --visited: #333333;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: Arial, Helvetica, sans-serif;
+    overscroll-behavior: none;
+    touch-action: none;
+  }
+
+  header {
+    padding: 12px;
+    border-bottom: 3px solid var(--accent);
+    background: #000000;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 1.5rem;
+    color: var(--accent);
+  }
+
+  main {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px;
+    max-width: 900px;
+    margin: 0 auto;
+  }
+
+  .panel {
+    background: var(--panel);
+    border: 2px solid #777;
+    border-radius: 12px;
+    padding: 12px;
+  }
+
+  #status {
+    font-size: 1rem;
+    line-height: 1.4;
+  }
+
+  #map {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(44px, 1fr));
+    grid-template-rows: repeat(5, minmax(44px, 1fr));
+    gap: 6px;
+    width: 100%;
+    max-width: 420px;
+    margin: 0 auto;
+  }
+
+  .cell {
+    border: 2px solid var(--wall);
+    min-height: 54px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.35rem;
+    font-weight: bold;
+    background: #000;
+    color: #fff;
+    border-radius: 8px;
+  }
+
+  .empty {
+    background: #080808;
+    color: #080808;
+    border-color: #222;
+  }
+
+  .room {
+    background: var(--visited);
+  }
+
+  .current {
+    outline: 5px solid var(--accent);
+    background: #000;
+    color: var(--accent);
+    transform: scale(1.04);
+  }
+
+  .locked {
+    border-color: var(--danger);
+    color: var(--danger);
+  }
+
+  .elf {
+    border-color: var(--elf);
+    color: var(--elf);
+  }
+
+  .human {
+    border-color: var(--human);
+    color: var(--human);
+  }
+
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    max-width: 420px;
+    margin: 0 auto;
+  }
+
+  button {
+    font-size: 1.05rem;
+    font-weight: bold;
+    padding: 14px 8px;
+    border: 3px solid var(--accent);
+    background: #000;
+    color: var(--accent);
+    border-radius: 10px;
+  }
+
+  button:active {
+    background: var(--accent);
+    color: #000;
+  }
+
+  #log {
+    height: 34vh;
+    overflow-y: auto;
+    line-height: 1.45;
+    font-size: 1rem;
+  }
+
+  .important { color: var(--accent); font-weight: bold; }
+  .danger { color: var(--danger); font-weight: bold; }
+  .elfText { color: var(--elf); font-weight: bold; }
+  .humanText { color: var(--human); font-weight: bold; }
+
+  @media (min-width: 750px) {
+    main {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      align-items: start;
+    }
+    #logPanel { grid-column: span 2; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Il Drago — Prototipo V2</h1>
+</header>
+
+<main>
+  <section class="panel" aria-label="Stato del gioco">
+    <div id="status"></div>
+  </section>
+
+  <section class="panel" aria-label="Mappa visiva ad alto contrasto">
+    <div id="map" aria-hidden="true"></div>
+  </section>
+
+  <section class="panel">
+    <div class="controls" aria-label="Controlli">
+      <button onclick="move('north')">Su</button>
+      <button onclick="act()">Azione</button>
+      <button onclick="fire()">Fuoco</button>
+      <button onclick="move('west')">Sinistra</button>
+      <button onclick="scan()">Ascolta</button>
+      <button onclick="move('east')">Destra</button>
+      <button onclick="move('south')">Giù</button>
+      <button onclick="rest()">Riposa</button>
+      <button onclick="help()">Aiuto</button>
+    </div>
+  </section>
+
+  <section class="panel" id="logPanel" aria-label="Registro testuale">
+    <div id="log" aria-live="polite"></div>
+  </section>
+</main>
+
+<script>
+let audioCtx = null;
+let current = "covo";
+let heat = 3;
+let maxHeat = 5;
+let hp = 8;
+let maxHp = 8;
+let hasEmberKey = false;
+let gateOpen = false;
+let echoSolved = false;
+let enemy = null;
+let visited = new Set(["covo"]);
+
+const rooms = {
+  covo: {
+    name: "Covo del Drago",
+    x: 2, y: 4, icon: "D",
+    desc: "Sei nel tuo covo, sopra una conca di pietra nera. Il pavimento vibra di calore. Da qui puoi scendere verso il campo di cenere o ascoltare il mondo dall'alto.",
+    exits: { north: "cenere" },
+    sound: { freq: 90, pan: 0 }
+  },
+  cenere: {
+    name: "Campo di Cenere",
+    x: 2, y: 3, icon: "C",
+    desc: "Entri nel campo di cenere. La terra è secca, fragile, già bruciata. A ovest senti archi elfici tra gli alberi. A est senti ferraglia umana. A nord una porta di basalto blocca il passaggio.",
+    exits: { south: "covo", west: "foresta", east: "citta", north: "porta" },
+    sound: { freq: 130, pan: 0 }
+  },
+  foresta: {
+    name: "Foresta Elfica",
+    x: 1, y: 3, icon: "E",
+    faction: "elf",
+    desc: "La foresta elfica è fitta e musicale. Le foglie non frusciano tutte insieme: sembrano rispondersi. Un sigillo sonoro pulsa da qualche parte.",
+    exits: { east: "cenere", north: "radura" },
+    sound: { freq: 360, pan: -0.7 },
+    scan: "Senti tre note: alta, bassa, alta. Il sigillo vuole essere imitato con ascolta, fuoco, ascolta."
+  },
+  radura: {
+    name: "Radura del Sigillo",
+    x: 1, y: 2, icon: "S",
+    faction: "elf",
+    desc: "Sei nella radura del sigillo. Tre pietre cantano. Qui puoi risolvere il puzzle dell'eco: ascolta, fuoco, ascolta.",
+    exits: { south: "foresta" },
+    sound: { freq: 420, pan: -0.5 },
+    puzzle: true
+  },
+  citta: {
+    name: "Città Umana",
+    x: 3, y: 3, icon: "U",
+    faction: "human",
+    desc: "Entri nella città umana. Odore di olio, pioggia vecchia e metallo caldo. Una pattuglia ti vede. Non tutti fuggono: alcuni caricano.",
+    exits: { west: "cenere", north: "arsenale" },
+    sound: { freq: 180, pan: 0.7 },
+    enemy: { name: "Pattuglia umana", hp: 4, damage: 1 }
+  },
+  arsenale: {
+    name: "Arsenale Crepato",
+    x: 3, y: 2, icon: "A",
+    faction: "human",
+    desc: "L'arsenale umano è pieno di lance spezzate. Tra le crepe del pavimento brilla una chiave di brace.",
+    exits: { south: "citta" },
+    sound: { freq: 240, pan: 0.6 },
+    item: "emberKey"
+  },
+  porta: {
+    name: "Porta di Basalto",
+    x: 2, y: 2, icon: "P",
+    locked: true,
+    desc: "Davanti a te c'è una porta di basalto. Ha due serrature: una vuole una chiave di brace, l'altra vuole un'eco elfica risolta.",
+    exits: { south: "cenere", north: "crinale" },
+    sound: { freq: 70, pan: 0 }
+  },
+  crinale: {
+    name: "Crinale della Decisione",
+    x: 2, y: 1, icon: "!",
+    desc: "Sei sul crinale. Sotto di te vedi il mondo diviso: città umane a est, foreste elfiche a ovest. Qui puoi scegliere chi bruciare, ma il prototipo si ferma appena dichiari la scelta.",
+    exits: { south: "porta" },
+    sound: { freq: 520, pan: 0 }
+  }
+};
+
+let puzzleSequence = [];
+let neededSequence = ["scan", "fire", "scan"];
+
+function ensureAudio() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    log("Audio attivato.");
+  }
+}
+
+function tone(freq, pan = 0, duration = 0.22, type = "sine") {
+  if (!audioCtx) return;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  const panner = audioCtx.createStereoPanner();
+  osc.type = type;
+  osc.frequency.value = freq;
+  panner.pan.value = pan;
+  gain.gain.setValueAtTime(0.001, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.16, audioCtx.currentTime + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+  osc.connect(panner).connect(gain).connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + duration + 0.03);
+}
+
+function roomSound() {
+  const r = rooms[current];
+  if (r.sound) tone(r.sound.freq, r.sound.pan, 0.35, "triangle");
+}
+
+function log(msg) {
+  const el = document.getElementById("log");
+  el.innerHTML += "<p>" + msg + "</p>";
+  el.scrollTop = el.scrollHeight;
+}
+
+function enterRoom(id) {
+  current = id;
+  visited.add(id);
+  enemy = null;
+
+  const r = rooms[id];
+  log("<span class='important'>Entri: " + r.name + ".</span> " + r.desc);
+  roomSound();
+
+  if (r.enemy && !r.defeated) {
+    enemy = { ...r.enemy };
+    log("<span class='danger'>Combattimento:</span> " + enemy.name + " ti blocca la strada. Usa Fuoco o Azione.");
+    tone(120, 0.8, 0.25, "sawtooth");
+  }
+
+  render();
+}
+
+function move(dir) {
+  ensureAudio();
+
+  if (enemy) {
+    log("Non puoi muoverti: sei in combattimento.");
+    tone(100, 0, 0.15, "square");
+    return;
+  }
+
+  const r = rooms[current];
+  const next = r.exits[dir];
+
+  if (!next) {
+    log("Non c'è passaggio in quella direzione.");
+    tone(80, 0, 0.18, "square");
+    return;
+  }
+
+  if (next === "crinale" && (!hasEmberKey || !echoSolved)) {
+    log("La porta non si apre. Ti servono la chiave di brace e l'eco elfica.");
+    tone(60, 0, 0.28, "square");
+    return;
+  }
+
+  enterRoom(next);
+}
+
+function act() {
+  ensureAudio();
+
+  const r = rooms[current];
+
+  if (enemy) {
+    enemy.hp -= 1;
+    log("Colpisci con artigli e coda. Danno 1.");
+    tone(220, 0, 0.18, "sawtooth");
+    enemyTurn();
+    return;
+  }
+
+  if (r.item === "emberKey" && !hasEmberKey) {
+    hasEmberKey = true;
+    log("<span class='important'>Hai preso la chiave di brace.</span>");
+    tone(660, 0.5, 0.35, "triangle");
+    render();
+    return;
+  }
+
+  if (current === "crinale") {
+    log("<span class='important'>Scelta finale disponibile:</span> premi Sinistra per bruciare gli umani e salvare gli elfi; Destra per bruciare gli elfi e salvare gli umani. Per ora il prototipo registra solo l'intenzione.");
+    tone(500, 0, 0.3, "triangle");
+    return;
+  }
+
+  log("Non trovi nulla da usare qui. Prova Ascolta o muoviti.");
+  tone(200, 0, 0.15);
+}
+
+function fire() {
+  ensureAudio();
+  heat -= 1;
+
+  if (heat < 0) {
+    heat = 0;
+    log("Non hai abbastanza calore. Riposa nel covo o aspetta.");
+    tone(90, 0, 0.2, "square");
+    render();
+    return;
+  }
+
+  tone(520, 0, 0.32, "sawtooth");
+  log("Soffi fuoco.");
+
+  if (enemy) {
+    enemy.hp -= 3;
+    log("Il fuoco infligge 3 danni.");
+    enemyTurn();
+  }
+
+  if (rooms[current].puzzle) {
+    puzzleSequence.push("fire");
+    checkPuzzle();
+  }
+
+  render();
+}
+
+function scan() {
+  ensureAudio();
+  const r = rooms[current];
+
+  log("Tendi le orecchie e ascolti.");
+  if (r.sound) {
+    tone(r.sound.freq, r.sound.pan, 0.28, "triangle");
+    setTimeout(() => tone(r.sound.freq * 1.25, r.sound.pan, 0.18, "sine"), 180);
+  }
+
+  if (r.scan) log(r.scan);
+
+  if (rooms[current].puzzle) {
+    puzzleSequence.push("scan");
+    checkPuzzle();
+  }
+
+  if (current === "porta") {
+    const a = hasEmberKey ? "La chiave di brace risponde." : "Manca la chiave di brace.";
+    const b = echoSolved ? "L'eco elfica risponde." : "Manca l'eco elfica.";
+    log(a + " " + b);
+  }
+}
+
+function checkPuzzle() {
+  const recent = puzzleSequence.slice(-3);
+  if (recent.length === 3) {
+    const ok = recent.every((v, i) => v === neededSequence[i]);
+    if (ok && !echoSolved) {
+      echoSolved = true;
+      log("<span class='important'>Puzzle risolto:</span> l'eco elfica entra nelle tue ossa. La porta di basalto ha perso una serratura.");
+      tone(700, -0.4, 0.18);
+      setTimeout(() => tone(500, 0.4, 0.18), 160);
+      setTimeout(() => tone(700, -0.4, 0.28), 320);
+    } else if (!ok) {
+      log("Le pietre tacciono. La sequenza non era giusta.");
+      tone(110, 0, 0.25, "square");
+    }
+    render();
+  }
+}
+
+function enemyTurn() {
+  if (!enemy) return;
+
+  if (enemy.hp <= 0) {
+    log("<span class='important'>Nemico sconfitto.</span>");
+    rooms[current].defeated = true;
+    enemy = null;
+    tone(480, 0, 0.25);
+    render();
+    return;
+  }
+
+  hp -= enemy.damage;
+  log(enemy.name + " ti colpisce. Vita -" + enemy.damage + ".");
+  tone(140, 0.6, 0.22, "square");
+
+  if (hp <= 0) {
+    hp = 1;
+    log("<span class='danger'>Sei stato quasi abbattuto.</span> Il prototipo ti salva e ti riporta al covo.");
+    current = "covo";
+    enemy = null;
+    enterRoom("covo");
+  }
+
+  render();
+}
+
+function rest() {
+  ensureAudio();
+  if (current !== "covo") {
+    log("Puoi riposare solo nel covo.");
+    tone(120, 0, 0.15, "square");
+    return;
+  }
+  heat = maxHeat;
+  hp = maxHp;
+  log("Riposi nel covo. Vita e calore ripristinati.");
+  tone(300, 0, 0.3, "triangle");
+  render();
+}
+
+function help() {
+  log("<span class='important'>Comandi:</span> frecce o pulsanti per muoverti. Invio o Azione per interagire. Spazio o Fuoco per attaccare. Ascolta rivela indizi e suoni. Swipe su, giù, sinistra e destra muovono nelle quattro direzioni.");
+}
+
+function render() {
+  const status = document.getElementById("status");
+  const r = rooms[current];
+  status.innerHTML =
+    "<strong>Posizione:</strong> " + r.name +
+    "<br><strong>Vita:</strong> " + hp + "/" + maxHp +
+    " — <strong>Calore:</strong> " + heat + "/" + maxHeat +
+    "<br><strong>Chiave di brace:</strong> " + (hasEmberKey ? "sì" : "no") +
+    " — <strong>Eco elfica:</strong> " + (echoSolved ? "sì" : "no") +
+    (enemy ? "<br><span class='danger'>Nemico:</span> " + enemy.name + " — vita " + enemy.hp : "");
+
+  const map = document.getElementById("map");
+  map.innerHTML = "";
+
+  for (let y = 0; y < 5; y++) {
+    for (let x = 0; x < 5; x++) {
+      const room = Object.entries(rooms).find(([id, rm]) => rm.x === x && rm.y === y);
+      const cell = document.createElement("div");
+      cell.className = "cell empty";
+      cell.textContent = "·";
+
+      if (room) {
+        const [id, rm] = room;
+        cell.className = "cell room";
+        if (rm.faction === "elf") cell.classList.add("elf");
+        if (rm.faction === "human") cell.classList.add("human");
+        if (rm.locked) cell.classList.add("locked");
+        if (id === current) cell.classList.add("current");
+
+        if (visited.has(id) || id === current) {
+          cell.textContent = rm.icon;
+          cell.title = rm.name;
+        } else {
+          cell.textContent = "?";
+        }
+      }
+
+      map.appendChild(cell);
+    }
+  }
+}
+
+let sx = 0, sy = 0;
+document.body.addEventListener("touchstart", (e) => {
+  ensureAudio();
+  sx = e.touches[0].clientX;
+  sy = e.touches[0].clientY;
+}, {passive:false});
+
+document.body.addEventListener("touchend", (e) => {
+  const dx = e.changedTouches[0].clientX - sx;
+  const dy = e.changedTouches[0].clientY - sy;
+  if (Math.abs(dx) < 35 && Math.abs(dy) < 35) return;
+
+  if (Math.abs(dx) > Math.abs(dy)) {
+    if (dx > 0) move("east");
+    else move("west");
+  } else {
+    if (dy > 0) move("south");
+    else move("north");
+  }
+}, {passive:false});
+
+document.addEventListener("keydown", (e) => {
+  ensureAudio();
+  if (e.key === "ArrowUp") move("north");
+  if (e.key === "ArrowDown") move("south");
+  if (e.key === "ArrowLeft") {
+    if (current === "crinale") {
+      log("<span class='elfText'>Intenzione registrata:</span> bruci gli umani. Il mondo elfico resta giocabile.");
+      tone(360, -0.8, 0.4);
+    } else move("west");
+  }
+  if (e.key === "ArrowRight") {
+    if (current === "crinale") {
+      log("<span class='humanText'>Intenzione registrata:</span> bruci gli elfi. Il mondo umano resta giocabile.");
+      tone(220, 0.8, 0.4);
+    } else move("east");
+  }
+  if (e.key === "Enter") act();
+  if (e.key === " ") {
+    e.preventDefault();
+    fire();
+  }
+  if (e.key.toLowerCase() === "a") scan();
+});
+
+log("<span class='important'>Tocca lo schermo o premi un tasto per attivare l'audio.</span>");
+log("Obiettivo: apri la porta di basalto. Ti servono la chiave di brace nell'arsenale umano e l'eco elfica nella radura.");
+enterRoom("covo");
+help();
+render();
+</script>
+</body>
+</html>
